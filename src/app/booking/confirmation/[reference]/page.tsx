@@ -26,7 +26,9 @@ import {
   formatCabinLabel,
   formatCurrency,
   formatDateReadable,
+  formatDateShort,
   formatDuration,
+  formatSeatPreferenceLabel,
   formatSexLabel,
   formatTimeShort,
 } from "@/lib/format";
@@ -414,58 +416,136 @@ function ConfirmationContent() {
               })}
             </div>
 
-            {/* Passengers Table */}
-            <div className="mt-8 flex items-center gap-2.5">
-              <span className="h-4 w-1.5 rounded-full bg-cobalt-600" />
-              <h2 className="text-xs font-extrabold tracking-widest text-navy-900 uppercase">
-                Passenger Manifest
-              </h2>
+            {/* Detailed Passenger Manifest Cards */}
+            <div className="mt-8 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="h-4 w-1.5 rounded-full bg-cobalt-600" />
+                <h2 className="text-xs font-extrabold tracking-widest text-navy-900 uppercase">
+                  Passenger Manifest &amp; APIS Details
+                </h2>
+              </div>
+              <span className="rounded-full bg-cobalt-50 px-3 py-0.5 text-[11px] font-bold text-cobalt-700">
+                {booking.passengers.length} Traveler(s)
+              </span>
             </div>
-            <div className="mt-3 overflow-x-auto rounded-2xl border border-slate-200 shadow-2xs">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-navy-900 text-[11px] font-bold tracking-wider text-sky-200 uppercase">
-                  <tr>
-                    <th className="px-4 py-3">Passenger Name</th>
-                    <th className="px-4 py-3">Sex</th>
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Seat</th>
-                    <th className="px-4 py-3">Passport</th>
-                    <th className="px-4 py-3">Special Requests</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {booking.passengers.map((p, idx) => (
-                    <tr
-                      key={p.id}
-                      className={idx % 2 === 0 ? "bg-white" : "bg-slate-50/70"}
-                    >
-                      <td className="px-4 py-3 font-bold text-navy-900">
-                        <span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-500" />
-                        {p.lastName.toUpperCase()} / {p.firstName.toUpperCase()}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-medium text-slate-700">
-                        {formatSexLabel(p.gender)}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-semibold text-slate-600">
-                        {p.passengerType}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="rounded-md border border-cobalt-200 bg-cobalt-50 px-2 py-0.5 font-mono text-xs font-bold text-cobalt-700">
-                          {p.seatNumber || "At check-in"}
+            <div className="mt-3 space-y-3.5">
+              {booking.passengers.map((p, idx) => {
+                const specialCombined = [
+                  ...p.specialAssistance,
+                  ...(p.specialAssistanceNotes
+                    ? [p.specialAssistanceNotes]
+                    : []),
+                ];
+                return (
+                  <div
+                    key={p.id}
+                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-l-4 border-emerald-500 bg-navy-900 px-4 py-2.5 text-white">
+                      <div className="flex items-center gap-2.5">
+                        <span className="rounded-md bg-cobalt-600 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase">
+                          PAX {String(idx + 1).padStart(2, "0")}
                         </span>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs text-slate-600">
-                        {p.passportNumberMasked || "—"}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-medium text-teal-700">
-                        {p.specialAssistance.length > 0
-                          ? p.specialAssistance.join(", ")
-                          : "Standard"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        <span className="font-display text-sm font-bold tracking-wide">
+                          {p.lastName.toUpperCase()} /{" "}
+                          {p.firstName.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase">
+                        <span className="rounded-md bg-amber-100 px-2 py-0.5 text-amber-900">
+                          {p.passengerType}
+                        </span>
+                        <span className="rounded-md border border-sky-400/30 bg-white/10 px-2 py-0.5 text-sky-200">
+                          {formatSexLabel(p.gender)}
+                        </span>
+                        <span className="rounded-md bg-sky-50 px-2 py-0.5 font-mono text-cobalt-700">
+                          Seat {p.seatNumber || "TBA"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-l-4 border-cobalt-600 p-4 text-xs sm:grid-cols-4">
+                      <div>
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Date of Birth
+                        </div>
+                        <div className="mt-0.5 font-semibold text-navy-900">
+                          {p.dateOfBirth ? formatDateShort(p.dateOfBirth) : "—"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Nationality
+                        </div>
+                        <div className="mt-0.5 font-semibold text-navy-900">
+                          {p.nationality || "—"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Passport Number
+                        </div>
+                        <div className="mt-0.5 font-mono font-bold text-navy-900">
+                          {p.passportNumberMasked || "Not provided"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Issuing Country &amp; Expiry
+                        </div>
+                        <div className="mt-0.5 font-semibold text-slate-700">
+                          {p.passportIssuingCountry || p.nationality || "—"}
+                          {p.passportExpiry
+                            ? ` • Exp ${formatDateShort(p.passportExpiry)}`
+                            : ""}
+                        </div>
+                      </div>
+
+                      <div className="border-t border-slate-100 pt-2.5">
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Passenger Email
+                        </div>
+                        <div className="mt-0.5 truncate text-slate-700">
+                          {p.email || booking.contactEmail}
+                        </div>
+                      </div>
+                      <div className="border-t border-slate-100 pt-2.5">
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Phone Number
+                        </div>
+                        <div className="mt-0.5 font-mono text-slate-700">
+                          {p.phone || booking.contactPhone}
+                        </div>
+                      </div>
+                      <div className="border-t border-slate-100 pt-2.5">
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Seat &amp; Preference
+                        </div>
+                        <div className="mt-0.5 font-semibold text-cobalt-700">
+                          {p.seatNumber || "At check-in"} (
+                          {formatSeatPreferenceLabel(p.seatPreference)})
+                        </div>
+                      </div>
+                      <div className="border-t border-slate-100 pt-2.5">
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Special Assistance &amp; Notes
+                        </div>
+                        <div
+                          className={`mt-0.5 ${
+                            specialCombined.length > 0
+                              ? "font-semibold text-teal-700"
+                              : "text-slate-500"
+                          }`}
+                        >
+                          {specialCombined.length > 0
+                            ? specialCombined.join(" — ")
+                            : "Standard cabin service"}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {/* Baggage & Fare Summary */}

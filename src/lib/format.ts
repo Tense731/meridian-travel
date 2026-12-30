@@ -118,6 +118,19 @@ export function formatSexLabel(sex?: string | null): string {
   }
 }
 
+export function formatSeatPreferenceLabel(pref?: string | null): string {
+  switch ((pref || "").toUpperCase()) {
+    case "WINDOW":
+      return "Window";
+    case "AISLE":
+      return "Aisle";
+    case "EXTRA_LEGROOM":
+      return "Extra Legroom";
+    default:
+      return "Standard";
+  }
+}
+
 /** Great-circle haversine distance in kilometers */
 export function greatCircleDistanceKm(
   lat1: number,

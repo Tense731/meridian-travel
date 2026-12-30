@@ -17,7 +17,9 @@ import {
   formatCabinLabel,
   formatCurrency,
   formatDateReadable,
+  formatDateShort,
   formatDuration,
+  formatSeatPreferenceLabel,
   formatSexLabel,
   formatTimeShort,
 } from "@/lib/format";
@@ -814,122 +816,250 @@ export async function generateElectronicTicketPdf(
 
   y -= summaryBoxH + 22;
 
-  // --- SECTION: PASSENGER MANIFEST ---
+  // --- SECTION: PASSENGER MANIFEST (DETAILED APIS TRAVELER CARDS) ---
   drawSectionHeading(
-    "PASSENGER MANIFEST",
+    "PASSENGER MANIFEST & APIS DETAILS",
     `${booking.passengers.length} TRAVELER${booking.passengers.length === 1 ? "" : "S"}`
   );
 
-  page.drawRectangle({
-    x: margin,
-    y: y - 20,
-    width: contentWidth,
-    height: 20,
-    color: navyDeep,
-  });
-  const cols = [
-    { label: "PASSENGER NAME", x: margin + 10 },
-    { label: "SEX", x: margin + 158 },
-    { label: "TYPE", x: margin + 210 },
-    { label: "SEAT", x: margin + 262 },
-    { label: "PASSPORT", x: margin + 318 },
-    { label: "SPECIAL REQUESTS", x: margin + 404 },
-  ];
-  for (const col of cols) {
-    page.drawText(col.label, {
-      x: col.x,
-      y: y - 13,
-      size: 6.9,
-      font: fontSemiBold,
-      color: skyText,
-    });
-  }
-  y -= 20;
-
   booking.passengers.forEach((pax, idx) => {
-    ensureSpace(32);
-    const rowH = 26;
+    ensureSpace(108, "PASSENGER MANIFEST (CONTINUED)");
+    const cardH = 98;
+    const hdrH = 25;
+
+    // Card frame
     page.drawRectangle({
       x: margin,
-      y: y - rowH,
+      y: y - cardH,
       width: contentWidth,
-      height: rowH,
-      color: idx % 2 === 0 ? white : slateLight,
+      height: cardH,
+      color: white,
       borderColor: borderGray,
-      borderWidth: 0.5,
+      borderWidth: 0.9,
     });
-    const fullName = `${pax.lastName.toUpperCase()} / ${pax.firstName.toUpperCase()}`;
-    const hasSpecial = pax.specialAssistance.length > 0;
-    const assistance = hasSpecial
-      ? truncateText(pax.specialAssistance[0], 26)
-      : "Standard";
 
-    page.drawCircle({
-      x: cols[0].x + 2,
-      y: y - 13,
-      size: 2.3,
+    // Navy top header strip for passenger identity
+    page.drawRectangle({
+      x: margin,
+      y: y - hdrH,
+      width: contentWidth,
+      height: hdrH,
+      color: navyDeep,
+    });
+    // Left emerald-cobalt accent bar
+    page.drawRectangle({
+      x: margin,
+      y: y - cardH,
+      width: 4,
+      height: cardH,
+      color: cobalt,
+    });
+    page.drawRectangle({
+      x: margin,
+      y: y - hdrH,
+      width: 4,
+      height: hdrH,
       color: greenDot,
     });
-    page.drawText(clean(truncateText(fullName, 23)), {
-      x: cols[0].x + 8,
-      y: y - 16,
-      size: 8.4,
-      font: fontBold,
-      color: slateDark,
+
+    // Passenger index pill (PAX 01)
+    const paxTag = `PAX ${String(idx + 1).padStart(2, "0")}`;
+    const paxTagW = fontMono.widthOfTextAtSize(paxTag, 6.8) + 10;
+    page.drawRectangle({
+      x: margin + 12,
+      y: y - 19,
+      width: paxTagW,
+      height: 13,
+      color: cobalt,
     });
-    page.drawText(clean(truncateText(formatSexLabel(pax.gender), 11)), {
-      x: cols[1].x,
-      y: y - 16,
-      size: 8,
-      font: fontRegular,
-      color: slateDark,
-    });
-    page.drawText(pax.passengerType, {
-      x: cols[2].x,
-      y: y - 16,
-      size: 7.5,
-      font: fontSemiBold,
-      color: slateMid,
+    page.drawText(paxTag, {
+      x: margin + 17,
+      y: y - 15,
+      size: 6.8,
+      font: fontMono,
+      color: white,
     });
 
-    const seatLabel = pax.seatNumber || "TBA";
-    const seatTxtW = fontMono.widthOfTextAtSize(seatLabel, 8);
-    const seatPillW = Math.max(32, seatTxtW + 14);
+    // Full legal passport name
+    const fullName = clean(
+      `${pax.lastName.toUpperCase()} / ${pax.firstName.toUpperCase()}`
+    );
+    page.drawText(truncateText(fullName, 34), {
+      x: margin + 18 + paxTagW,
+      y: y - 15.5,
+      size: 9.2,
+      font: fontDisplayBold,
+      color: white,
+    });
+
+    // Right-aligned pills in passenger header: SEAT + SEX + TYPE
+    let rightCursor = pageWidth - margin - 10;
+
+    const seatLabel = `SEAT ${pax.seatNumber || "TBA"}`;
+    const seatTxtW = fontMono.widthOfTextAtSize(seatLabel, 7.2);
+    const seatPillW = seatTxtW + 14;
+    rightCursor -= seatPillW;
     page.drawRectangle({
-      x: cols[3].x - 2,
+      x: rightCursor,
       y: y - 19.5,
       width: seatPillW,
       height: 14,
       color: skySoft,
-      borderColor: skyBorder,
-      borderWidth: 0.6,
     });
     page.drawText(seatLabel, {
-      x: cols[3].x - 2 + (seatPillW - seatTxtW) / 2,
-      y: y - 15.5,
-      size: 8,
+      x: rightCursor + 7,
+      y: y - 15,
+      size: 7.2,
       font: fontMono,
       color: cobalt,
     });
 
-    page.drawText(clean(pax.passportNumberMasked || "Not provided"), {
-      x: cols[4].x,
-      y: y - 16,
-      size: 8,
-      font: fontMonoSemiBold,
-      color: slateMid,
+    const sexTag = formatSexLabel(pax.gender).toUpperCase();
+    const sexTxtW = fontSemiBold.widthOfTextAtSize(sexTag, 6.8);
+    const sexPillW = sexTxtW + 12;
+    rightCursor -= sexPillW + 6;
+    page.drawRectangle({
+      x: rightCursor,
+      y: y - 19.5,
+      width: sexPillW,
+      height: 14,
+      color: navyAccent,
+      borderColor: cobaltLight,
+      borderWidth: 0.5,
     });
-    page.drawText(clean(assistance), {
-      x: cols[5].x,
-      y: y - 16,
-      size: 7.4,
-      font: hasSpecial ? fontSemiBold : fontRegular,
+    page.drawText(sexTag, {
+      x: rightCursor + 6,
+      y: y - 15,
+      size: 6.8,
+      font: fontSemiBold,
+      color: skyText,
+    });
+
+    const typeTag = pax.passengerType.toUpperCase();
+    const typeTxtW = fontSemiBold.widthOfTextAtSize(typeTag, 6.8);
+    const typePillW = typeTxtW + 12;
+    rightCursor -= typePillW + 6;
+    page.drawRectangle({
+      x: rightCursor,
+      y: y - 19.5,
+      width: typePillW,
+      height: 14,
+      color: goldSoft,
+    });
+    page.drawText(typeTag, {
+      x: rightCursor + 6,
+      y: y - 15,
+      size: 6.8,
+      font: fontSemiBold,
+      color: goldText,
+    });
+
+    // Subtle horizontal separator between Row 1 and Row 2 inside passenger card
+    const midDividerY = y - hdrH - 36;
+    page.drawLine({
+      start: { x: margin + 12, y: midDividerY },
+      end: { x: pageWidth - margin - 12, y: midDividerY },
+      thickness: 0.5,
+      color: slateRowAlt,
+    });
+
+    const drawPaxField = (
+      label: string,
+      value: string,
+      fx: number,
+      fy: number,
+      opts?: { mono?: boolean; color?: RGB; bold?: boolean }
+    ) => {
+      page.drawText(label, {
+        x: fx,
+        y: fy,
+        size: 6.2,
+        font: fontSemiBold,
+        color: slateMid,
+      });
+      page.drawText(clean(value), {
+        x: fx,
+        y: fy - 11.5,
+        size: opts?.mono ? 8 : 7.8,
+        font: opts?.mono
+          ? fontMonoSemiBold
+          : opts?.bold
+            ? fontSemiBold
+            : fontRegular,
+        color: opts?.color ?? slateDark,
+      });
+    };
+
+    // Row 1: Identity & Passport APIS (4 clean columns)
+    const r1Y = y - hdrH - 13;
+    const c1 = margin + 14;
+    const c2 = margin + 132;
+    const c3 = margin + 244;
+    const c4 = margin + 352;
+
+    drawPaxField(
+      "DATE OF BIRTH",
+      pax.dateOfBirth ? formatDateShort(pax.dateOfBirth) : "Not provided",
+      c1,
+      r1Y,
+      { bold: true }
+    );
+    drawPaxField(
+      "NATIONALITY",
+      truncateText(pax.nationality || "Not provided", 22),
+      c2,
+      r1Y,
+      { bold: true }
+    );
+    drawPaxField(
+      "PASSPORT NUMBER",
+      pax.passportNumberMasked || "Not provided",
+      c3,
+      r1Y,
+      { mono: true, color: navyDeep }
+    );
+    const passportMeta = pax.passportExpiry
+      ? `${truncateText(pax.passportIssuingCountry || pax.nationality || "—", 16)} • Exp ${formatDateShort(pax.passportExpiry)}`
+      : pax.passportIssuingCountry || "Not provided";
+    drawPaxField(
+      "ISSUING COUNTRY & EXPIRY",
+      truncateText(passportMeta, 36),
+      c4,
+      r1Y,
+      { bold: true }
+    );
+
+    // Row 2: Contact, Seat Preference & Special Assistance
+    const r2Y = midDividerY - 12;
+    const paxEmail = pax.email || booking.contactEmail || "—";
+    const paxPhone = pax.phone || booking.contactPhone || "—";
+    const seatPrefStr = `${pax.seatNumber || "At check-in"} (${formatSeatPreferenceLabel(pax.seatPreference)})`;
+    const specialParts = [
+      ...pax.specialAssistance,
+      ...(pax.specialAssistanceNotes ? [pax.specialAssistanceNotes] : []),
+    ];
+    const hasSpecial = specialParts.length > 0;
+    const specialText = hasSpecial
+      ? truncateText(specialParts.join(" • "), 36)
+      : "Standard cabin service";
+
+    drawPaxField("PASSENGER EMAIL", truncateText(paxEmail, 24), c1, r2Y);
+    drawPaxField("PHONE NUMBER", truncateText(paxPhone, 20), c2, r2Y, {
+      mono: true,
+    });
+    drawPaxField("SEAT & PREFERENCE", truncateText(seatPrefStr, 22), c3, r2Y, {
+      bold: true,
+      color: cobalt,
+    });
+    drawPaxField("SPECIAL ASSISTANCE & NOTES", specialText, c4, r2Y, {
+      bold: hasSpecial,
       color: hasSpecial ? teal : slateMid,
     });
-    y -= rowH;
+
+    y -= cardH + 10;
   });
 
-  y -= 22;
+  y -= 10;
 
   // --- SECTION: FLIGHT ITINERARY ---
   const totalSegments = booking.slices.reduce(
