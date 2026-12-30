@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, rgb, type PDFPage, type RGB } from "pdf-lib";
+import { PDFDocument, StandardFonts, degrees, rgb, type PDFPage, type RGB } from "pdf-lib";
 import QRCode from "qrcode";
 import type { BookingRecord } from "@/types";
 import { getAirline } from "@/data/aviation";
@@ -1820,12 +1820,112 @@ export async function generateElectronicTicketPdf(
   );
 
   // ============================================================================
-  // STAMP UNIFORM FOOTER + PAGE NUMBERS ON EVERY PAGE
+  // STAMP PROFESSIONAL WATERMARK, EDGE MICRO-PRINT & UNIFORM FOOTER ON ALL PAGES
   // ============================================================================
   const allPages = pdfDoc.getPages();
   const totalPages = allPages.length;
 
   allPages.forEach((p, idx) => {
+    // 1. Subtle Geometric Meridian Compass & Diagonal Security Watermark
+    const wmCenterX = pageWidth / 2;
+    const wmCenterY = pageHeight / 2 - 20;
+
+    // Delicate concentric meridian rings
+    p.drawCircle({
+      x: wmCenterX,
+      y: wmCenterY,
+      size: 165,
+      borderColor: cobalt,
+      borderWidth: 1.2,
+      borderOpacity: 0.055,
+    });
+    p.drawCircle({
+      x: wmCenterX,
+      y: wmCenterY,
+      size: 122,
+      borderColor: navyDeep,
+      borderWidth: 0.9,
+      borderOpacity: 0.05,
+    });
+    p.drawCircle({
+      x: wmCenterX,
+      y: wmCenterY,
+      size: 78,
+      borderColor: gold,
+      borderWidth: 0.9,
+      borderOpacity: 0.075,
+    });
+
+    // Subtle meridian crosshairs
+    p.drawLine({
+      start: { x: wmCenterX - 180, y: wmCenterY },
+      end: { x: wmCenterX + 180, y: wmCenterY },
+      thickness: 0.7,
+      color: cobalt,
+      opacity: 0.045,
+    });
+    p.drawLine({
+      start: { x: wmCenterX, y: wmCenterY - 180 },
+      end: { x: wmCenterX, y: wmCenterY + 180 },
+      thickness: 0.7,
+      color: cobalt,
+      opacity: 0.045,
+    });
+
+    // Diagonal primary brand watermark
+    if (isCancelled) {
+      p.drawText("CANCELLED", {
+        x: 138,
+        y: 300,
+        size: 74,
+        font: fontBold,
+        color: redText,
+        rotate: degrees(34),
+        opacity: 0.14,
+      });
+    } else {
+      p.drawText("MERIDIAN TRAVEL", {
+        x: 102,
+        y: 288,
+        size: 46,
+        font: fontBold,
+        color: navyDeep,
+        rotate: degrees(34),
+        opacity: 0.055,
+      });
+      p.drawText(
+        sanitizePdfText(
+          `DIGITAL ITINERARY   |   ${booking.bookingReference}   |   VERIFIED RECORD`
+        ),
+        {
+          x: 140,
+          y: 274,
+          size: 12.5,
+          font: fontBold,
+          color: cobalt,
+          rotate: degrees(34),
+          opacity: 0.075,
+        }
+      );
+    }
+
+    // 2. Subtle Vertical Security Micro-Print along Right Margin
+    p.drawText(
+      sanitizePdfText(
+        `MERIDIAN INTERNATIONAL TRAVEL   *   REF ${booking.bookingReference}   *   TICKET ${booking.ticketNumber}   *   PAGE ${idx + 1}/${totalPages}`
+      ),
+      {
+        x: pageWidth - 14,
+        y: 195,
+        size: 6,
+        font: fontMono,
+        color: navyMid,
+        rotate: degrees(90),
+        opacity: 0.28,
+      }
+    );
+
+    // 3. Uniform Dual-Tone Footer & Page Numbering
     p.drawRectangle({
       x: margin,
       y: 46,
