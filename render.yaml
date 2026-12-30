@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: meridian-travel
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health/integrations
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: MERIDIAN_ENCRYPTION_KEY
+        generateValue: true
+      - key: MERIDIAN_DB_PATH
+        value: ./data/meridian.db
+    # To persist SQLite data across restarts/redeploys on a paid Render plan (Starter+),
+    # change `plan: starter`, set MERIDIAN_DB_PATH to /var/data/meridian.db, and uncomment:
+    # disk:
+    #   name: meridian-sqlite-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
