@@ -1,4 +1,15 @@
-import { PDFDocument, StandardFonts, degrees, rgb, type PDFPage, type RGB } from "pdf-lib";
+import fs from "fs";
+import path from "path";
+import fontkit from "@pdf-lib/fontkit";
+import {
+  PDFDocument,
+  StandardFonts,
+  degrees,
+  rgb,
+  type PDFFont,
+  type PDFPage,
+  type RGB,
+} from "pdf-lib";
 import QRCode from "qrcode";
 import type { BookingRecord } from "@/types";
 import { getAirline } from "@/data/aviation";
@@ -11,16 +22,61 @@ import {
   formatTimeShort,
 } from "@/lib/format";
 
+interface LoadedFontBuffers {
+  displayExtraBold: Uint8Array;
+  displayBold: Uint8Array;
+  sansRegular: Uint8Array;
+  sansSemiBold: Uint8Array;
+  sansBold: Uint8Array;
+  monoSemiBold: Uint8Array;
+  monoBold: Uint8Array;
+}
+
+let cachedFontBuffers: LoadedFontBuffers | null = null;
+
+function loadFontBuffers(): LoadedFontBuffers | null {
+  if (cachedFontBuffers) return cachedFontBuffers;
+  try {
+    const dir = path.join(process.cwd(), "src", "assets", "fonts");
+    cachedFontBuffers = {
+      displayExtraBold: fs.readFileSync(
+        path.join(dir, "PlusJakartaSans-ExtraBold.ttf")
+      ),
+      displayBold: fs.readFileSync(path.join(dir, "PlusJakartaSans-Bold.ttf")),
+      sansRegular: fs.readFileSync(
+        path.join(dir, "PlusJakartaSans-Regular.ttf")
+      ),
+      sansSemiBold: fs.readFileSync(
+        path.join(dir, "PlusJakartaSans-SemiBold.ttf")
+      ),
+      sansBold: fs.readFileSync(path.join(dir, "PlusJakartaSans-Bold.ttf")),
+      monoSemiBold: fs.readFileSync(
+        path.join(dir, "JetBrainsMono-SemiBold.ttf")
+      ),
+      monoBold: fs.readFileSync(path.join(dir, "JetBrainsMono-Bold.ttf")),
+    };
+    return cachedFontBuffers;
+  } catch (err) {
+    console.warn("Falling back to standard PDF fonts:", err);
+    return null;
+  }
+}
+
 function truncateText(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
   return `${text.slice(0, maxLen - 3).trimEnd()}...`;
 }
 
-function sanitizePdfText(text: string): string {
+function sanitizePdfText(text: string, unicodeReady: boolean): string {
+  if (unicodeReady) {
+    return text.replace(/[^\x20-\x7E\xA0-\xFF•—–→↔₦]/g, "");
+  }
   return text
     .replace(/•/g, "*")
     .replace(/—/g, "-")
     .replace(/–/g, "-")
+    .replace(/→/g, "->")
+    .replace(/↔/g, "<->")
     .replace(/₦/g, "NGN ")
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, "");
 }
@@ -77,9 +133,45 @@ export async function generateElectronicTicketPdf(
   pdfDoc.setAuthor("Meridian Travel");
   pdfDoc.setSubject(`Flight Itinerary ${booking.bookingReference}`);
 
-  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  const fontMono = await pdfDoc.embedFont(StandardFonts.CourierBold);
+  const buffers = loadFontBuffers();
+  let unicodeReady = false;
+  let fontDisplayExtraBold: PDFFont;
+  let fontDisplayBold: PDFFont;
+  let fontRegular: PDFFont;
+  let fontSemiBold: PDFFont;
+  let fontBold: PDFFont;
+  let fontMonoSemiBold: PDFFont;
+  let fontMono: PDFFont;
+
+  if (buffers) {
+    pdfDoc.registerFontkit(fontkit);
+    fontDisplayExtraBold = await pdfDoc.embedFont(buffers.displayExtraBold, {
+      subset: true,
+    });
+    fontDisplayBold = await pdfDoc.embedFont(buffers.displayBold, {
+      subset: true,
+    });
+    fontRegular = await pdfDoc.embedFont(buffers.sansRegular, { subset: true });
+    fontSemiBold = await pdfDoc.embedFont(buffers.sansSemiBold, {
+      subset: true,
+    });
+    fontBold = await pdfDoc.embedFont(buffers.sansBold, { subset: true });
+    fontMonoSemiBold = await pdfDoc.embedFont(buffers.monoSemiBold, {
+      subset: true,
+    });
+    fontMono = await pdfDoc.embedFont(buffers.monoBold, { subset: true });
+    unicodeReady = true;
+  } else {
+    fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    fontSemiBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    fontDisplayBold = fontBold;
+    fontDisplayExtraBold = fontBold;
+    fontMono = await pdfDoc.embedFont(StandardFonts.CourierBold);
+    fontMonoSemiBold = fontMono;
+  }
+
+  const clean = (s: string) => sanitizePdfText(s, unicodeReady);
 
   const pageWidth = 595.28;
   const pageHeight = 841.89;
@@ -122,7 +214,7 @@ export async function generateElectronicTicketPdf(
   let y = pageHeight;
 
   const drawContinuationHeader = (targetPage: PDFPage, subtitle: string) => {
-    const barH = 56;
+    const barH = 58;
     targetPage.drawRectangle({
       x: 0,
       y: pageHeight - barH,
@@ -131,15 +223,15 @@ export async function generateElectronicTicketPdf(
       color: navyDeep,
     });
     targetPage.drawRectangle({
-      x: pageWidth - 190,
+      x: pageWidth - 196,
       y: pageHeight - barH,
-      width: 190,
+      width: 196,
       height: barH,
       color: navyMid,
     });
     targetPage.drawLine({
-      start: { x: pageWidth - 190, y: pageHeight - barH },
-      end: { x: pageWidth - 166, y: pageHeight },
+      start: { x: pageWidth - 196, y: pageHeight - barH },
+      end: { x: pageWidth - 172, y: pageHeight },
       thickness: 1.5,
       color: cobalt,
     });
@@ -201,103 +293,113 @@ export async function generateElectronicTicketPdf(
       color: gold,
     });
 
-    targetPage.drawText("MERIDIAN", {
+    const miniBrand = "MERIDIAN";
+    const miniBrandW = fontDisplayExtraBold.widthOfTextAtSize(miniBrand, 13.5);
+    targetPage.drawText(miniBrand, {
       x: margin + 32,
       y: pageHeight - 28,
-      size: 13,
-      font: fontBold,
+      size: 13.5,
+      font: fontDisplayExtraBold,
       color: white,
     });
     targetPage.drawCircle({
-      x: margin + 98,
-      y: pageHeight - 26.5,
-      size: 1.8,
+      x: margin + 32 + miniBrandW + 4.5,
+      y: pageHeight - 26,
+      size: 1.9,
       color: gold,
     });
-    targetPage.drawText(sanitizePdfText(subtitle), {
+    targetPage.drawText(clean(subtitle), {
       x: margin + 32,
-      y: pageHeight - 41,
-      size: 7.4,
-      font: fontBold,
+      y: pageHeight - 42,
+      size: 7.3,
+      font: fontSemiBold,
       color: skyText,
     });
 
-    // Right reference pill
-    targetPage.drawText("BOOKING REF", {
-      x: pageWidth - margin - 135,
-      y: pageHeight - 23,
-      size: 6.5,
-      font: fontBold,
+    // Right reference block (right-aligned cleanly)
+    const refLabel = "BOOKING REFERENCE";
+    const refLabelW = fontSemiBold.widthOfTextAtSize(refLabel, 6.4);
+    targetPage.drawText(refLabel, {
+      x: pageWidth - margin - refLabelW,
+      y: pageHeight - 22,
+      size: 6.4,
+      font: fontSemiBold,
       color: skyText,
     });
+    const refValW = fontMono.widthOfTextAtSize(booking.bookingReference, 11);
     targetPage.drawText(booking.bookingReference, {
-      x: pageWidth - margin - 135,
+      x: pageWidth - margin - refValW,
       y: pageHeight - 36,
-      size: 10.5,
+      size: 11,
       font: fontMono,
       color: white,
     });
+    const tktValW = fontMonoSemiBold.widthOfTextAtSize(booking.ticketNumber, 7);
     targetPage.drawText(booking.ticketNumber, {
-      x: pageWidth - margin - 135,
-      y: pageHeight - 47,
-      size: 6.8,
-      font: fontMono,
+      x: pageWidth - margin - tktValW,
+      y: pageHeight - 48,
+      size: 7,
+      font: fontMonoSemiBold,
       color: gold,
     });
   };
 
-  const ensureSpace = (needed: number, continuationTitle = "ELECTRONIC FLIGHT ITINERARY (CONTINUED)") => {
+  const ensureSpace = (
+    needed: number,
+    continuationTitle = "ELECTRONIC FLIGHT ITINERARY (CONTINUED)"
+  ) => {
     if (y - needed < 66) {
       page = pdfDoc.addPage([pageWidth, pageHeight]);
       drawContinuationHeader(page, continuationTitle);
-      y = pageHeight - 80;
+      y = pageHeight - 82;
     }
   };
 
-  // Helper for colorful section headings
   const drawSectionHeading = (title: string, badgeLabel?: string) => {
     page.drawRectangle({
       x: margin,
       y: y - 2,
       width: 4,
-      height: 12,
+      height: 12.5,
       color: cobalt,
     });
-    page.drawText(title, {
+    page.drawText(clean(title), {
       x: margin + 10,
       y,
-      size: 10.2,
-      font: fontBold,
+      size: 10.5,
+      font: fontDisplayBold,
       color: navyDeep,
     });
     if (badgeLabel) {
-      const bw = Math.max(66, badgeLabel.length * 5.0 + 14);
+      const badgeTxt = clean(badgeLabel);
+      const txtW = fontSemiBold.widthOfTextAtSize(badgeTxt, 6.8);
+      const bw = txtW + 16;
       page.drawRectangle({
         x: pageWidth - margin - bw,
-        y: y - 2,
+        y: y - 2.5,
         width: bw,
-        height: 14,
+        height: 14.5,
         color: skySoft,
         borderColor: skyBorder,
         borderWidth: 0.6,
       });
-      page.drawText(badgeLabel, {
-        x: pageWidth - margin - bw + 7,
+      page.drawText(badgeTxt, {
+        x: pageWidth - margin - bw + 8,
         y: y + 2,
         size: 6.8,
-        font: fontBold,
+        font: fontSemiBold,
         color: cobalt,
       });
     }
     y -= 9;
     page.drawLine({
       start: { x: margin, y },
-      end: { x: margin + 128, y },
+      end: { x: margin + 132, y },
       thickness: 1.5,
       color: cobalt,
     });
     page.drawLine({
-      start: { x: margin + 128, y },
+      start: { x: margin + 132, y },
       end: { x: pageWidth - margin, y },
       thickness: 0.7,
       color: skyBorder,
@@ -308,7 +410,7 @@ export async function generateElectronicTicketPdf(
   // ============================================================================
   // PAGE 1 — LUXURY FLIGHT ITINERARY, BOARDING STUB & PASSENGER MANIFEST
   // ============================================================================
-  const headerH = 94;
+  const headerH = 96;
   page.drawRectangle({
     x: 0,
     y: pageHeight - headerH,
@@ -317,7 +419,7 @@ export async function generateElectronicTicketPdf(
     color: navyDeep,
   });
 
-  // Decorative geometric aviation ribbons on right side of banner
+  // Decorative geometric aviation ribbons on right side
   page.drawRectangle({
     x: pageWidth - 220,
     y: pageHeight - headerH,
@@ -350,7 +452,7 @@ export async function generateElectronicTicketPdf(
     size: 38,
     borderColor: cobaltLight,
     borderWidth: 0.6,
-    opacity: 0.25,
+    borderOpacity: 0.25,
   });
   page.drawCircle({
     x: pageWidth - 185,
@@ -358,10 +460,10 @@ export async function generateElectronicTicketPdf(
     size: 24,
     borderColor: skyText,
     borderWidth: 0.5,
-    opacity: 0.2,
+    borderOpacity: 0.2,
   });
 
-  // Dual-tone bottom accent bar (Cobalt + Champagne Gold hairline)
+  // Dual-tone bottom accent bar
   page.drawRectangle({
     x: 0,
     y: pageHeight - headerH - 4,
@@ -377,9 +479,9 @@ export async function generateElectronicTicketPdf(
     color: gold,
   });
 
-  // Redesigned Meridian Aviation Crest Emblem in PDF header
+  // Meridian Aviation Crest Emblem
   const logoX = margin;
-  const logoY = pageHeight - 64;
+  const logoY = pageHeight - 66;
   page.drawRectangle({
     x: logoX,
     y: logoY,
@@ -395,7 +497,7 @@ export async function generateElectronicTicketPdf(
     size: 13,
     borderColor: skyText,
     borderWidth: 0.6,
-    opacity: 0.45,
+    borderOpacity: 0.45,
   });
   page.drawLine({
     start: { x: logoX + 8.5, y: logoY + 8.5 },
@@ -428,29 +530,34 @@ export async function generateElectronicTicketPdf(
     color: gold,
   });
 
-  page.drawText("MERIDIAN", {
+  const brandWord = "MERIDIAN";
+  const brandW = fontDisplayExtraBold.widthOfTextAtSize(brandWord, 20);
+  page.drawText(brandWord, {
     x: margin + 46,
-    y: pageHeight - 40,
-    size: 19,
-    font: fontBold,
+    y: pageHeight - 42,
+    size: 20,
+    font: fontDisplayExtraBold,
     color: white,
   });
   page.drawCircle({
-    x: margin + 142,
-    y: pageHeight - 38,
+    x: margin + 46 + brandW + 6,
+    y: pageHeight - 39.5,
     size: 2.6,
     color: gold,
   });
-  page.drawText("INTERNATIONAL TRAVEL  |  ELECTRONIC FLIGHT ITINERARY", {
-    x: margin + 46,
-    y: pageHeight - 56,
-    size: 8,
-    font: fontBold,
-    color: skyText,
-  });
+  page.drawText(
+    clean("INTERNATIONAL TRAVEL  •  ELECTRONIC FLIGHT ITINERARY"),
+    {
+      x: margin + 46,
+      y: pageHeight - 57,
+      size: 7.8,
+      font: fontSemiBold,
+      color: skyText,
+    }
+  );
   page.drawText("Priority Digital Boarding, Fare Receipt & Travel Dossier", {
     x: margin + 46,
-    y: pageHeight - 69,
+    y: pageHeight - 71,
     size: 7.5,
     font: fontRegular,
     color: rgb(148 / 255, 163 / 255, 184 / 255),
@@ -475,9 +582,10 @@ export async function generateElectronicTicketPdf(
       ? gold
       : greenDot;
   const statusLabel = booking.status;
-  const statusW = Math.max(92, statusLabel.length * 6.8 + 30);
+  const statusTxtW = fontDisplayBold.widthOfTextAtSize(statusLabel, 8.8);
+  const statusW = Math.max(92, statusTxtW + 34);
   const statusX = pageWidth - margin - statusW;
-  const statusY = pageHeight - 46;
+  const statusY = pageHeight - 47;
   page.drawRectangle({
     x: statusX,
     y: statusY,
@@ -488,27 +596,30 @@ export async function generateElectronicTicketPdf(
     borderWidth: 0.7,
   });
   page.drawCircle({
-    x: statusX + 12,
+    x: statusX + 13,
     y: statusY + 12,
     size: 3.2,
     color: statusDotColor,
   });
   page.drawText(statusLabel, {
-    x: statusX + 21,
+    x: statusX + 22,
     y: statusY + 8.5,
-    size: 9,
-    font: fontBold,
+    size: 8.8,
+    font: fontDisplayBold,
     color: statusFg,
   });
 
   const firstSlice = booking.slices[0];
-  const heroRoute = firstSlice
-    ? `${firstSlice.origin} ${booking.slices.length > 1 ? "<->" : "->"} ${firstSlice.destination}`
-    : booking.bookingReference;
+  const heroRoute = clean(
+    firstSlice
+      ? `${firstSlice.origin} ${booking.slices.length > 1 ? "↔" : "→"} ${firstSlice.destination}`
+      : booking.bookingReference
+  );
+  const heroRouteW = fontMono.widthOfTextAtSize(heroRoute, 11);
   page.drawText(heroRoute, {
-    x: statusX + 4,
-    y: statusY - 16,
-    size: 10.5,
+    x: pageWidth - margin - heroRouteW,
+    y: statusY - 18,
+    size: 11,
     font: fontMono,
     color: white,
   });
@@ -524,7 +635,7 @@ export async function generateElectronicTicketPdf(
   });
   const qrImage = await pdfDoc.embedPng(qrPngBuffer);
 
-  const summaryBoxH = 112;
+  const summaryBoxH = 114;
   const stubDividerX = pageWidth - margin - 122;
 
   page.drawRectangle({
@@ -553,7 +664,6 @@ export async function generateElectronicTicketPdf(
     color: cobalt,
   });
 
-  // Perforated vertical tear line + top/bottom cutouts
   for (let dotY = y - 10; dotY > y - summaryBoxH + 8; dotY -= 7) {
     page.drawLine({
       start: { x: stubDividerX, y: dotY },
@@ -589,15 +699,15 @@ export async function generateElectronicTicketPdf(
     page.drawText(label.toUpperCase(), {
       x,
       y: rowY,
-      size: 6.8,
-      font: fontBold,
+      size: 6.7,
+      font: fontSemiBold,
       color: slateMid,
     });
-    page.drawText(sanitizePdfText(value), {
+    page.drawText(clean(value), {
       x,
-      y: rowY - 14,
-      size: opts?.size ?? (opts?.mono ? 12 : 9.5),
-      font: opts?.mono ? fontMono : fontBold,
+      y: rowY - 15,
+      size: opts?.size ?? (opts?.mono ? 12 : 9.6),
+      font: opts?.mono ? fontMono : fontDisplayBold,
       color: opts?.highlight ?? slateDark,
     });
   };
@@ -607,15 +717,21 @@ export async function generateElectronicTicketPdf(
     highlight: navyDeep,
     size: 13.5,
   });
-  drawMeta("Electronic Ticket Number", booking.ticketNumber, margin + 188, y - 22, {
-    mono: true,
-    highlight: cobalt,
-    size: 11,
-  });
+  drawMeta(
+    "Electronic Ticket Number",
+    booking.ticketNumber,
+    margin + 186,
+    y - 22,
+    {
+      mono: true,
+      highlight: cobalt,
+      size: 11,
+    }
+  );
 
   page.drawLine({
-    start: { x: margin + 18, y: y - 54 },
-    end: { x: stubDividerX - 16, y: y - 54 },
+    start: { x: margin + 18, y: y - 55 },
+    end: { x: stubDividerX - 16, y: y - 55 },
     thickness: 0.6,
     color: skyBorder,
   });
@@ -625,63 +741,74 @@ export async function generateElectronicTicketPdf(
   const cabinBadgeBg = isPremiumCabin ? goldSoft : white;
   const cabinBadgeBorder = isPremiumCabin ? gold : cobaltLight;
   const cabinBadgeFg = isPremiumCabin ? goldText : cobalt;
-  const cabinText = `${formatCabinLabel(booking.cabinClass).toUpperCase()}  |  ${booking.tripType.toUpperCase()}`;
+  const cabinText = clean(
+    `${formatCabinLabel(booking.cabinClass).toUpperCase()}  •  ${booking.tripType.toUpperCase()}`
+  );
 
   page.drawText("CABIN & JOURNEY TYPE", {
     x: margin + 18,
-    y: y - 68,
-    size: 6.8,
-    font: fontBold,
+    y: y - 69,
+    size: 6.7,
+    font: fontSemiBold,
     color: slateMid,
   });
-  const cabinW = Math.min(156, Math.max(106, cabinText.length * 4.9 + 16));
+  const cabinTxtW = fontSemiBold.widthOfTextAtSize(cabinText, 7.2);
+  const cabinW = Math.min(158, cabinTxtW + 16);
   page.drawRectangle({
     x: margin + 18,
-    y: y - 91,
+    y: y - 93,
     width: cabinW,
-    height: 18,
+    height: 18.5,
     color: cabinBadgeBg,
     borderColor: cabinBadgeBorder,
     borderWidth: 0.8,
   });
-  page.drawText(sanitizePdfText(cabinText), {
-    x: margin + 25,
-    y: y - 85,
-    size: 7.4,
-    font: fontBold,
+  page.drawText(cabinText, {
+    x: margin + 26,
+    y: y - 86.5,
+    size: 7.2,
+    font: fontSemiBold,
     color: cabinBadgeFg,
   });
 
-  drawMeta("Date Issued", formatDateReadable(booking.createdAt), margin + 188, y - 68, {
-    size: 9.5,
-  });
+  drawMeta(
+    "Date Issued",
+    formatDateReadable(booking.createdAt),
+    margin + 186,
+    y - 69,
+    { size: 9.5 }
+  );
 
   // Right QR Stub Header Band + QR Code
   const stubWidth = margin + contentWidth - stubDividerX;
   page.drawRectangle({
     x: stubDividerX,
-    y: y - 18,
+    y: y - 19,
     width: stubWidth,
-    height: 18,
+    height: 19,
     color: navyDeep,
   });
-  page.drawText("QR VERIFICATION", {
-    x: stubDividerX + 24,
-    y: y - 12,
-    size: 7,
-    font: fontBold,
+  const qrHdrTxt = "QR VERIFICATION";
+  const qrHdrW = fontSemiBold.widthOfTextAtSize(qrHdrTxt, 6.8);
+  page.drawText(qrHdrTxt, {
+    x: stubDividerX + (stubWidth - qrHdrW) / 2,
+    y: y - 12.5,
+    size: 6.8,
+    font: fontSemiBold,
     color: skyText,
   });
 
-  const qrSize = 72;
+  const qrSize = 73;
   const qrX = stubDividerX + (stubWidth - qrSize) / 2;
-  const qrY = y - summaryBoxH + 17;
+  const qrY = y - summaryBoxH + 18;
   page.drawImage(qrImage, { x: qrX, y: qrY, width: qrSize, height: qrSize });
-  page.drawText("SCAN TO VERIFY", {
-    x: stubDividerX + 28,
-    y: y - summaryBoxH + 6,
+  const scanTxt = "SCAN TO VERIFY";
+  const scanW = fontSemiBold.widthOfTextAtSize(scanTxt, 6.8);
+  page.drawText(scanTxt, {
+    x: stubDividerX + (stubWidth - scanW) / 2,
+    y: y - summaryBoxH + 6.5,
     size: 6.8,
-    font: fontBold,
+    font: fontSemiBold,
     color: cobalt,
   });
 
@@ -695,25 +822,25 @@ export async function generateElectronicTicketPdf(
 
   page.drawRectangle({
     x: margin,
-    y: y - 19,
+    y: y - 20,
     width: contentWidth,
     height: 20,
     color: navyDeep,
   });
   const cols = [
     { label: "PASSENGER NAME", x: margin + 10 },
-    { label: "SEX", x: margin + 156 },
+    { label: "SEX", x: margin + 158 },
     { label: "TYPE", x: margin + 210 },
     { label: "SEAT", x: margin + 262 },
     { label: "PASSPORT", x: margin + 318 },
-    { label: "SPECIAL REQUESTS", x: margin + 406 },
+    { label: "SPECIAL REQUESTS", x: margin + 404 },
   ];
   for (const col of cols) {
     page.drawText(col.label, {
       x: col.x,
-      y: y - 12.5,
-      size: 7.2,
-      font: fontBold,
+      y: y - 13,
+      size: 6.9,
+      font: fontSemiBold,
       color: skyText,
     });
   }
@@ -743,14 +870,14 @@ export async function generateElectronicTicketPdf(
       size: 2.3,
       color: greenDot,
     });
-    page.drawText(sanitizePdfText(truncateText(fullName, 23)), {
+    page.drawText(clean(truncateText(fullName, 23)), {
       x: cols[0].x + 8,
       y: y - 16,
-      size: 8.5,
+      size: 8.4,
       font: fontBold,
       color: slateDark,
     });
-    page.drawText(sanitizePdfText(truncateText(formatSexLabel(pax.gender), 11)), {
+    page.drawText(clean(truncateText(formatSexLabel(pax.gender), 11)), {
       x: cols[1].x,
       y: y - 16,
       size: 8,
@@ -760,13 +887,14 @@ export async function generateElectronicTicketPdf(
     page.drawText(pax.passengerType, {
       x: cols[2].x,
       y: y - 16,
-      size: 7.8,
-      font: fontBold,
+      size: 7.5,
+      font: fontSemiBold,
       color: slateMid,
     });
 
     const seatLabel = pax.seatNumber || "TBA";
-    const seatPillW = Math.max(34, seatLabel.length * 6 + 14);
+    const seatTxtW = fontMono.widthOfTextAtSize(seatLabel, 8);
+    const seatPillW = Math.max(32, seatTxtW + 14);
     page.drawRectangle({
       x: cols[3].x - 2,
       y: y - 19.5,
@@ -777,25 +905,25 @@ export async function generateElectronicTicketPdf(
       borderWidth: 0.6,
     });
     page.drawText(seatLabel, {
-      x: cols[3].x + 4,
+      x: cols[3].x - 2 + (seatPillW - seatTxtW) / 2,
       y: y - 15.5,
       size: 8,
       font: fontMono,
       color: cobalt,
     });
 
-    page.drawText(sanitizePdfText(pax.passportNumberMasked || "Not provided"), {
+    page.drawText(clean(pax.passportNumberMasked || "Not provided"), {
       x: cols[4].x,
       y: y - 16,
       size: 8,
-      font: fontMono,
+      font: fontMonoSemiBold,
       color: slateMid,
     });
-    page.drawText(sanitizePdfText(assistance), {
+    page.drawText(clean(assistance), {
       x: cols[5].x,
       y: y - 16,
-      size: 7.5,
-      font: hasSpecial ? fontBold : fontRegular,
+      size: 7.4,
+      font: hasSpecial ? fontSemiBold : fontRegular,
       color: hasSpecial ? teal : slateMid,
     });
     y -= rowH;
@@ -872,16 +1000,18 @@ export async function generateElectronicTicketPdf(
         height: 3,
         color: brandAccent,
       });
+      const codeW = fontMono.widthOfTextAtSize(seg.airlineCode, 8.2);
       page.drawText(seg.airlineCode, {
-        x: margin + 18,
+        x: margin + 12 + (28 - codeW) / 2,
         y: y - 15.5,
         size: 8.2,
-        font: fontBold,
+        font: fontMono,
         color: white,
       });
 
       const sliceLabel = slice.label.toUpperCase();
-      const slicePillW = Math.max(52, sliceLabel.length * 5.2 + 12);
+      const sliceTxtW = fontSemiBold.widthOfTextAtSize(sliceLabel, 6.7);
+      const slicePillW = Math.max(48, sliceTxtW + 14);
       page.drawRectangle({
         x: margin + 46,
         y: y - 20,
@@ -890,95 +1020,102 @@ export async function generateElectronicTicketPdf(
         color: legBadgeBg,
       });
       page.drawText(sliceLabel, {
-        x: margin + 52,
-        y: y - 16,
-        size: 6.8,
-        font: fontBold,
+        x: margin + 46 + (slicePillW - sliceTxtW) / 2,
+        y: y - 15.5,
+        size: 6.7,
+        font: fontSemiBold,
         color: white,
       });
 
-      page.drawText(
-        sanitizePdfText(`${seg.airlineName}  ${seg.flightNumber}`),
-        {
-          x: margin + 54 + slicePillW,
-          y: y - 16,
-          size: 8.8,
-          font: fontBold,
-          color: navyDeep,
-        }
-      );
-      page.drawText(sanitizePdfText(`(${seg.aircraft})`), {
-        x:
-          margin +
-          54 +
-          slicePillW +
-          (seg.airlineName.length + seg.flightNumber.length + 2) * 5.0 +
-          6,
+      const airlineTitle = clean(`${seg.airlineName} `);
+      const airlineTitleX = margin + 54 + slicePillW;
+      const airlineTitleW = fontDisplayBold.widthOfTextAtSize(airlineTitle, 8.8);
+      page.drawText(airlineTitle, {
+        x: airlineTitleX,
         y: y - 16,
-        size: 7.5,
+        size: 8.8,
+        font: fontDisplayBold,
+        color: navyDeep,
+      });
+      const fltNumX = airlineTitleX + airlineTitleW + 2;
+      const fltNumW = fontMono.widthOfTextAtSize(seg.flightNumber, 8.8);
+      page.drawText(seg.flightNumber, {
+        x: fltNumX,
+        y: y - 16,
+        size: 8.8,
+        font: fontMono,
+        color: cobalt,
+      });
+      page.drawText(clean(`•  ${seg.aircraft}`), {
+        x: fltNumX + fltNumW + 7,
+        y: y - 16,
+        size: 7.4,
         font: fontRegular,
         color: slateMid,
       });
 
-      const segCabin = formatCabinLabel(seg.cabinClass);
-      const segCabinW = Math.max(70, segCabin.length * 5.2 + 16);
+      const segCabin = clean(formatCabinLabel(seg.cabinClass));
+      const segCabinTxtW = fontSemiBold.widthOfTextAtSize(segCabin, 7.3);
+      const segCabinW = Math.max(66, segCabinTxtW + 18);
       const isSegPrem =
         seg.cabinClass === "BUSINESS" || seg.cabinClass === "FIRST";
       page.drawRectangle({
         x: pageWidth - margin - segCabinW - 10,
-        y: y - 20,
+        y: y - 20.5,
         width: segCabinW,
         height: 15,
         color: isSegPrem ? goldSoft : skySoft,
         borderColor: isSegPrem ? gold : skyBorder,
         borderWidth: 0.6,
       });
-      page.drawText(sanitizePdfText(segCabin), {
-        x: pageWidth - margin - segCabinW - 2,
+      page.drawText(segCabin, {
+        x: pageWidth - margin - segCabinW - 10 + (segCabinW - segCabinTxtW) / 2,
         y: y - 15.5,
-        size: 7.5,
-        font: fontBold,
+        size: 7.3,
+        font: fontSemiBold,
         color: isSegPrem ? goldText : cobalt,
       });
 
       // Departure block
+      const origW = fontDisplayExtraBold.widthOfTextAtSize(seg.origin, 21);
       page.drawText(seg.origin, {
         x: margin + 18,
         y: y - 53,
         size: 21,
-        font: fontBold,
+        font: fontDisplayExtraBold,
         color: navyDeep,
       });
       page.drawText(formatTimeShort(seg.departureAt), {
-        x: margin + 70,
+        x: margin + 18 + origW + 9,
         y: y - 51,
-        size: 14,
+        size: 13.5,
         font: fontMono,
         color: cobalt,
       });
       page.drawText(
-        sanitizePdfText(
-          `${seg.originCity} - ${truncateText(seg.originName, 26)}`
-        ),
+        clean(`${seg.originCity} — ${truncateText(seg.originName, 26)}`),
         {
           x: margin + 18,
           y: y - 69,
-          size: 7.5,
+          size: 7.4,
           font: fontRegular,
           color: slateMid,
         }
       );
-      page.drawText(sanitizePdfText(formatDateReadable(seg.departureAt)), {
+      const depDateStr = clean(formatDateReadable(seg.departureAt));
+      const depDateW = fontSemiBold.widthOfTextAtSize(depDateStr, 7.6);
+      page.drawText(depDateStr, {
         x: margin + 18,
         y: y - 85,
-        size: 7.8,
-        font: fontBold,
+        size: 7.6,
+        font: fontSemiBold,
         color: slateDark,
       });
       const depTermText = `Terminal ${seg.originTerminal || "TBA"}`;
-      const depTermW = depTermText.length * 4.6 + 12;
+      const depTermTxtW = fontSemiBold.widthOfTextAtSize(depTermText, 6.9);
+      const depTermW = depTermTxtW + 12;
       page.drawRectangle({
-        x: margin + 114,
+        x: margin + 18 + depDateW + 8,
         y: y - 89,
         width: depTermW,
         height: 13,
@@ -987,21 +1124,22 @@ export async function generateElectronicTicketPdf(
         borderWidth: 0.5,
       });
       page.drawText(depTermText, {
-        x: margin + 120,
+        x: margin + 18 + depDateW + 14,
         y: y - 85,
-        size: 7,
-        font: fontBold,
+        size: 6.9,
+        font: fontSemiBold,
         color: cobalt,
       });
 
       // Middle Flight Route Trajectory Graphic
       const centerX = margin + contentWidth / 2;
       const lineY = y - 58;
-      const lineStartX = centerX - 58;
-      const lineEndX = centerX + 58;
+      const lineStartX = centerX - 56;
+      const lineEndX = centerX + 56;
 
       const durText = formatDuration(seg.durationMinutes);
-      const durW = durText.length * 5.2 + 16;
+      const durTxtW = fontSemiBold.widthOfTextAtSize(durText, 7.6);
+      const durW = durTxtW + 16;
       page.drawRectangle({
         x: centerX - durW / 2,
         y: lineY + 8,
@@ -1012,10 +1150,10 @@ export async function generateElectronicTicketPdf(
         borderWidth: 0.6,
       });
       page.drawText(durText, {
-        x: centerX - durW / 2 + 8,
+        x: centerX - durTxtW / 2,
         y: lineY + 12,
-        size: 7.8,
-        font: fontBold,
+        size: 7.6,
+        font: fontSemiBold,
         color: isReturn ? teal : cobalt,
       });
 
@@ -1065,53 +1203,57 @@ export async function generateElectronicTicketPdf(
         thickness: 1.4,
         color: white,
       });
-      page.drawText("NONSTOP SERVICE", {
-        x: centerX - 31,
+      const nonstopTxt = "NONSTOP SERVICE";
+      const nonstopW = fontSemiBold.widthOfTextAtSize(nonstopTxt, 6.4);
+      page.drawText(nonstopTxt, {
+        x: centerX - nonstopW / 2,
         y: lineY - 17,
-        size: 6.6,
-        font: fontBold,
+        size: 6.4,
+        font: fontSemiBold,
         color: slateMid,
       });
 
       // Arrival block
       const arrX = pageWidth - margin - 186;
+      const destW = fontDisplayExtraBold.widthOfTextAtSize(seg.destination, 21);
       page.drawText(seg.destination, {
         x: arrX,
         y: y - 53,
         size: 21,
-        font: fontBold,
+        font: fontDisplayExtraBold,
         color: navyDeep,
       });
       page.drawText(formatTimeShort(seg.arrivalAt), {
-        x: arrX + 52,
+        x: arrX + destW + 9,
         y: y - 51,
-        size: 14,
+        size: 13.5,
         font: fontMono,
         color: cobalt,
       });
       page.drawText(
-        sanitizePdfText(
-          `${seg.destinationCity} - ${truncateText(seg.destinationName, 26)}`
-        ),
+        clean(`${seg.destinationCity} — ${truncateText(seg.destinationName, 26)}`),
         {
           x: arrX,
           y: y - 69,
-          size: 7.5,
+          size: 7.4,
           font: fontRegular,
           color: slateMid,
         }
       );
-      page.drawText(sanitizePdfText(formatDateReadable(seg.arrivalAt)), {
+      const arrDateStr = clean(formatDateReadable(seg.arrivalAt));
+      const arrDateW = fontSemiBold.widthOfTextAtSize(arrDateStr, 7.6);
+      page.drawText(arrDateStr, {
         x: arrX,
         y: y - 85,
-        size: 7.8,
-        font: fontBold,
+        size: 7.6,
+        font: fontSemiBold,
         color: slateDark,
       });
       const arrTermText = `Terminal ${seg.destinationTerminal || "TBA"}`;
-      const arrTermW = arrTermText.length * 4.6 + 12;
+      const arrTermTxtW = fontSemiBold.widthOfTextAtSize(arrTermText, 6.9);
+      const arrTermW = arrTermTxtW + 12;
       page.drawRectangle({
-        x: arrX + 96,
+        x: arrX + arrDateW + 8,
         y: y - 89,
         width: arrTermW,
         height: 13,
@@ -1120,10 +1262,10 @@ export async function generateElectronicTicketPdf(
         borderWidth: 0.45,
       });
       page.drawText(arrTermText, {
-        x: arrX + 102,
+        x: arrX + arrDateW + 14,
         y: y - 85,
-        size: 7,
-        font: fontBold,
+        size: 6.9,
+        font: fontSemiBold,
         color: teal,
       });
 
@@ -1181,16 +1323,16 @@ export async function generateElectronicTicketPdf(
     for (const c of overviewCols) {
       page.drawText(c.label, {
         x: c.x,
-        y: y - 20,
-        size: 6.6,
-        font: fontBold,
+        y: y - 19,
+        size: 6.5,
+        font: fontSemiBold,
         color: slateMid,
       });
-      page.drawText(sanitizePdfText(c.val), {
+      page.drawText(clean(c.val), {
         x: c.x,
-        y: y - 35,
-        size: c.highlight ? 10.5 : 8.5,
-        font: c.highlight ? fontMono : fontBold,
+        y: y - 34,
+        size: c.highlight ? 10.8 : 8.5,
+        font: c.highlight ? fontMono : fontDisplayBold,
         color: c.highlight ?? navyDeep,
       });
     }
@@ -1198,8 +1340,8 @@ export async function generateElectronicTicketPdf(
       "See Page 2 for full itemized fare receipt, baggage dimensions, airport check-in timeline, cabin perks & travel requirements.",
       {
         x: margin + 16,
-        y: y - 50,
-        size: 7,
+        y: y - 49.5,
+        size: 6.9,
         font: fontRegular,
         color: slateMid,
       }
@@ -1212,9 +1354,9 @@ export async function generateElectronicTicketPdf(
   page = pdfDoc.addPage([pageWidth, pageHeight]);
   drawContinuationHeader(
     page,
-    "TRAVEL DOSSIER  |  FARE RECEIPT, BAGGAGE POLICY & PASSENGER GUIDE"
+    "TRAVEL DOSSIER  •  FARE RECEIPT, BAGGAGE POLICY & PASSENGER GUIDE"
   );
-  y = pageHeight - 80;
+  y = pageHeight - 82;
 
   // --- SECTION 1: ITEMIZED FARE BREAKDOWN & RECEIPT ---
   drawSectionHeading(
@@ -1234,7 +1376,6 @@ export async function generateElectronicTicketPdf(
     borderWidth: 0.9,
   });
 
-  // Table header bar
   page.drawRectangle({
     x: margin,
     y: y - 22,
@@ -1252,29 +1393,31 @@ export async function generateElectronicTicketPdf(
   page.drawText("CHARGE DESCRIPTION", {
     x: margin + 12,
     y: y - 14.5,
-    size: 7.4,
-    font: fontBold,
+    size: 7,
+    font: fontSemiBold,
     color: skyText,
   });
   page.drawText("BASIS / DETAILS", {
-    x: margin + 230,
+    x: margin + 228,
     y: y - 14.5,
-    size: 7.4,
-    font: fontBold,
+    size: 7,
+    font: fontSemiBold,
     color: skyText,
   });
-  page.drawText("AMOUNT", {
-    x: pageWidth - margin - 78,
+  const amtHdr = "AMOUNT";
+  const amtHdrW = fontSemiBold.widthOfTextAtSize(amtHdr, 7);
+  page.drawText(amtHdr, {
+    x: pageWidth - margin - 14 - amtHdrW,
     y: y - 14.5,
-    size: 7.4,
-    font: fontBold,
+    size: 7,
+    font: fontSemiBold,
     color: skyText,
   });
 
   const fareLines = [
     {
       desc: `Published Airfare (${formatCabinLabel(booking.cabinClass)})`,
-      detail: `${paxCount} passenger(s) - ${booking.tripType} itinerary`,
+      detail: `${paxCount} passenger(s) — ${booking.tripType} itinerary`,
       amount: formatCurrency(booking.baseFareTotal, booking.currency),
     },
     {
@@ -1301,25 +1444,27 @@ export async function generateElectronicTicketPdf(
         color: slateLight,
       });
     }
-    page.drawText(sanitizePdfText(line.desc), {
+    page.drawText(clean(line.desc), {
       x: margin + 12,
       y: rowTop - 15,
-      size: 8.2,
-      font: fontBold,
+      size: 8.1,
+      font: fontSemiBold,
       color: slateDark,
     });
-    page.drawText(sanitizePdfText(truncateText(line.detail, 54)), {
-      x: margin + 230,
+    page.drawText(clean(truncateText(line.detail, 54)), {
+      x: margin + 228,
       y: rowTop - 15,
-      size: 7.4,
+      size: 7.3,
       font: fontRegular,
       color: slateMid,
     });
-    page.drawText(sanitizePdfText(line.amount), {
-      x: pageWidth - margin - 88,
+    const amtTxt = clean(line.amount);
+    const amtW = fontMonoSemiBold.widthOfTextAtSize(amtTxt, 8.8);
+    page.drawText(amtTxt, {
+      x: pageWidth - margin - 14 - amtW,
       y: rowTop - 15,
       size: 8.8,
-      font: fontMono,
+      font: fontMonoSemiBold,
       color: slateDark,
     });
     rowTop -= rh;
@@ -1340,31 +1485,32 @@ export async function generateElectronicTicketPdf(
     x: margin + 12,
     y: y - receiptH + 12,
     size: 9.8,
-    font: fontBold,
+    font: fontDisplayBold,
     color: navyDeep,
   });
   page.drawText(
-    sanitizePdfText(
-      `Includes all listed taxes & fees  |  Contact: ${booking.contactPhone}`
+    clean(
+      `Includes all listed taxes & fees  •  Contact: ${booking.contactPhone}`
     ),
     {
-      x: margin + 150,
+      x: margin + 154,
       y: y - receiptH + 12.5,
-      size: 7.4,
+      size: 7.2,
       font: fontRegular,
       color: slateMid,
     }
   );
-  page.drawText(
-    sanitizePdfText(formatCurrency(booking.grandTotal, booking.currency)),
-    {
-      x: pageWidth - margin - 94,
-      y: y - receiptH + 11.5,
-      size: 12.5,
-      font: fontMono,
-      color: cobalt,
-    }
+  const grandTotalTxt = clean(
+    formatCurrency(booking.grandTotal, booking.currency)
   );
+  const grandTotalW = fontMono.widthOfTextAtSize(grandTotalTxt, 12.5);
+  page.drawText(grandTotalTxt, {
+    x: pageWidth - margin - 14 - grandTotalW,
+    y: y - receiptH + 11.5,
+    size: 12.5,
+    font: fontMono,
+    color: cobalt,
+  });
 
   y -= receiptH + 22;
 
@@ -1401,41 +1547,43 @@ export async function generateElectronicTicketPdf(
   page.drawText("CARRY-ON / CABIN BAGGAGE", {
     x: margin + 12,
     y: y - 15.5,
-    size: 8.2,
-    font: fontBold,
+    size: 8.1,
+    font: fontDisplayBold,
     color: white,
   });
 
   const carryBadge = `${booking.baggage.carryOnPieces}x ${booking.baggage.carryOnWeightKg}kg`;
+  const carryBadgeTxtW = fontMono.widthOfTextAtSize(carryBadge, 7.3);
+  const carryBadgeW = carryBadgeTxtW + 14;
   page.drawRectangle({
-    x: margin + colW - 60,
+    x: margin + colW - carryBadgeW - 10,
     y: y - 19,
-    width: 50,
+    width: carryBadgeW,
     height: 14,
     color: cobalt,
   });
   page.drawText(carryBadge, {
-    x: margin + colW - 52,
+    x: margin + colW - carryBadgeW - 10 + 7,
     y: y - 15,
-    size: 7.4,
-    font: fontBold,
+    size: 7.3,
+    font: fontMono,
     color: white,
   });
 
   const carryBullets = [
     `Allowance: ${booking.baggage.carryOnPieces} cabin bag(s), up to ${booking.baggage.carryOnWeightKg} kg each`,
-    "Size limit: 55 x 40 x 23 cm + 1 small personal item",
+    "Size limit: 55 × 40 × 23 cm + 1 small personal item",
     "Liquids & gels: max 100 ml each in 1L clear zip bag",
     "Keep power banks & spare batteries in cabin baggage",
   ];
   carryBullets.forEach((b, i) => {
     const by = y - 41 - i * 17;
     page.drawCircle({ x: margin + 13, y: by + 2.5, size: 2.1, color: cobalt });
-    page.drawText(sanitizePdfText(truncateText(b, 56)), {
+    page.drawText(clean(truncateText(b, 56)), {
       x: margin + 21,
       y: by,
       size: 7.1,
-      font: i === 0 ? fontBold : fontRegular,
+      font: i === 0 ? fontSemiBold : fontRegular,
       color: i === 0 ? navyDeep : slateMid,
     });
   });
@@ -1468,8 +1616,8 @@ export async function generateElectronicTicketPdf(
   page.drawText("CHECKED HOLD BAGGAGE", {
     x: rightX + 12,
     y: y - 15.5,
-    size: 8.2,
-    font: fontBold,
+    size: 8.1,
+    font: fontDisplayBold,
     color: white,
   });
 
@@ -1477,18 +1625,20 @@ export async function generateElectronicTicketPdf(
     booking.baggage.checkedPieces > 0
       ? `${booking.baggage.checkedPieces}x ${booking.baggage.checkedWeightKg}kg`
       : "Cabin Only";
+  const checkedBadgeTxtW = fontMono.widthOfTextAtSize(checkedBadge, 7.3);
+  const checkedBadgeW = checkedBadgeTxtW + 14;
   page.drawRectangle({
-    x: rightX + colW - 64,
+    x: rightX + colW - checkedBadgeW - 10,
     y: y - 19,
-    width: 54,
+    width: checkedBadgeW,
     height: 14,
     color: teal,
   });
   page.drawText(checkedBadge, {
-    x: rightX + colW - 58,
+    x: rightX + colW - checkedBadgeW - 10 + 7,
     y: y - 15,
-    size: 7.4,
-    font: fontBold,
+    size: 7.3,
+    font: fontMono,
     color: white,
   });
 
@@ -1503,11 +1653,11 @@ export async function generateElectronicTicketPdf(
   checkedBullets.forEach((b, i) => {
     const by = y - 41 - i * 17;
     page.drawCircle({ x: rightX + 13, y: by + 2.5, size: 2.1, color: teal });
-    page.drawText(sanitizePdfText(truncateText(b, 56)), {
+    page.drawText(clean(truncateText(b, 56)), {
       x: rightX + 21,
       y: by,
       size: 7.1,
-      font: i === 0 ? fontBold : fontRegular,
+      font: i === 0 ? fontSemiBold : fontRegular,
       color: i === 0 ? navyDeep : slateMid,
     });
   });
@@ -1589,35 +1739,36 @@ export async function generateElectronicTicketPdf(
       height: 13,
       color: step.color,
     });
+    const numW = fontMono.widthOfTextAtSize(step.num, 7.2);
     page.drawText(step.num, {
-      x: sx + 13,
+      x: sx + 8 + (20 - numW) / 2,
       y: y - 18.2,
-      size: 7.4,
-      font: fontBold,
+      size: 7.2,
+      font: fontMono,
       color: white,
     });
     page.drawText(step.time, {
       x: sx + 34,
       y: y - 18.2,
-      size: 7.8,
-      font: fontBold,
+      size: 7.6,
+      font: fontSemiBold,
       color: step.color,
     });
     page.drawText(step.title, {
       x: sx + 8,
       y: y - 38,
       size: 8.5,
-      font: fontBold,
+      font: fontDisplayBold,
       color: navyDeep,
     });
-    page.drawText(sanitizePdfText(step.line1), {
+    page.drawText(clean(step.line1), {
       x: sx + 8,
       y: y - 52,
       size: 7,
       font: fontRegular,
       color: slateMid,
     });
-    page.drawText(sanitizePdfText(step.line2), {
+    page.drawText(clean(step.line2), {
       x: sx + 8,
       y: y - 62,
       size: 7,
@@ -1661,7 +1812,7 @@ export async function generateElectronicTicketPdf(
     x: margin + 12,
     y: y - 14.5,
     size: 8,
-    font: fontBold,
+    font: fontDisplayBold,
     color: white,
   });
 
@@ -1680,11 +1831,11 @@ export async function generateElectronicTicketPdf(
       size: 2,
       color: idx === 0 ? greenDot : cobalt,
     });
-    page.drawText(sanitizePdfText(truncateText(line, 56)), {
+    page.drawText(clean(truncateText(line, 56)), {
       x: margin + 21,
       y: ly,
       size: 7.1,
-      font: idx === 0 ? fontBold : fontRegular,
+      font: idx === 0 ? fontSemiBold : fontRegular,
       color: idx === 0 ? navyDeep : slateMid,
     });
   });
@@ -1714,12 +1865,12 @@ export async function generateElectronicTicketPdf(
     color: gold,
   });
   page.drawText(
-    sanitizePdfText(`${formatCabinLabel(booking.cabinClass).toUpperCase()} PRIVILEGES`),
+    clean(`${formatCabinLabel(booking.cabinClass).toUpperCase()} PRIVILEGES`),
     {
       x: rightX + 12,
       y: y - 14.5,
       size: 8,
-      font: fontBold,
+      font: fontDisplayBold,
       color: white,
     }
   );
@@ -1733,11 +1884,11 @@ export async function generateElectronicTicketPdf(
       size: 2.2,
       color: isPremiumCabin ? gold : cobalt,
     });
-    page.drawText(sanitizePdfText(truncateText(perk, 56)), {
+    page.drawText(clean(truncateText(perk, 56)), {
       x: rightX + 21,
       y: py,
       size: 7.1,
-      font: idx === 0 ? fontBold : fontRegular,
+      font: idx === 0 ? fontSemiBold : fontRegular,
       color: navyDeep,
     });
   });
@@ -1764,26 +1915,30 @@ export async function generateElectronicTicketPdf(
   page.drawText("INTERNATIONAL TRAVEL DOCUMENTS & 24/7 MERIDIAN SUPPORT DESK", {
     x: margin + 14,
     y: y - 18,
-    size: 8.4,
-    font: fontBold,
+    size: 8.3,
+    font: fontDisplayBold,
     color: gold,
   });
   page.drawText(
-    "* Passports should hold at least 6 months validity beyond return travel date and match passenger names exactly.",
+    clean(
+      "• Passports should hold at least 6 months validity beyond return travel date and match passenger names exactly."
+    ),
     {
       x: margin + 14,
       y: y - 34,
-      size: 7.3,
+      size: 7.2,
       font: fontRegular,
       color: white,
     }
   );
   page.drawText(
-    "* Travelers are responsible for verifying destination visas, transit permits, ETA/ESTA & health entry requirements.",
+    clean(
+      "• Travelers are responsible for verifying destination visas, transit permits, ETA/ESTA & health entry requirements."
+    ),
     {
       x: margin + 14,
       y: y - 47,
-      size: 7.3,
+      size: 7.2,
       font: fontRegular,
       color: skyText,
     }
@@ -1795,25 +1950,25 @@ export async function generateElectronicTicketPdf(
     color: navyAccent,
   });
   page.drawText(
-    sanitizePdfText(
-      `24/7 Global Support: +44 7908 160906   |   Email: meridianair@support.com   |   Booking Ref: ${booking.bookingReference}`
+    clean(
+      `24/7 Global Support: +44 7908 160906   •   Email: meridianair@support.com   •   Booking Ref: ${booking.bookingReference}`
     ),
     {
       x: margin + 14,
       y: y - 73,
-      size: 7.8,
-      font: fontBold,
+      size: 7.6,
+      font: fontSemiBold,
       color: white,
     }
   );
   page.drawText(
-    sanitizePdfText(
+    clean(
       `Manage Booking & Live Flight Tracking: ${appOrigin.replace(/\/$/, "")}/track?bookingRef=${booking.bookingReference}`
     ),
     {
       x: margin + 14,
       y: y - 84,
-      size: 7,
+      size: 6.9,
       font: fontRegular,
       color: skyText,
     }
@@ -1826,7 +1981,6 @@ export async function generateElectronicTicketPdf(
   const totalPages = allPages.length;
 
   allPages.forEach((p, idx) => {
-    // 1. Subtle Geometric Meridian Compass & Diagonal Security Watermark
     const wmCenterX = pageWidth / 2;
     const wmCenterY = pageHeight / 2 - 20;
 
@@ -1855,8 +2009,6 @@ export async function generateElectronicTicketPdf(
       borderWidth: 0.9,
       borderOpacity: 0.075,
     });
-
-    // Subtle meridian crosshairs
     p.drawLine({
       start: { x: wmCenterX - 180, y: wmCenterY },
       end: { x: wmCenterX + 180, y: wmCenterY },
@@ -1875,33 +2027,33 @@ export async function generateElectronicTicketPdf(
     // Diagonal primary brand watermark
     if (isCancelled) {
       p.drawText("CANCELLED", {
-        x: 138,
-        y: 300,
-        size: 74,
-        font: fontBold,
+        x: 132,
+        y: 298,
+        size: 72,
+        font: fontDisplayExtraBold,
         color: redText,
         rotate: degrees(34),
         opacity: 0.14,
       });
     } else {
       p.drawText("MERIDIAN TRAVEL", {
-        x: 102,
-        y: 288,
-        size: 46,
-        font: fontBold,
+        x: 98,
+        y: 286,
+        size: 44,
+        font: fontDisplayExtraBold,
         color: navyDeep,
         rotate: degrees(34),
         opacity: 0.055,
       });
       p.drawText(
-        sanitizePdfText(
-          `DIGITAL ITINERARY   |   ${booking.bookingReference}   |   VERIFIED RECORD`
+        clean(
+          `DIGITAL ITINERARY   •   ${booking.bookingReference}   •   VERIFIED RECORD`
         ),
         {
-          x: 140,
-          y: 274,
-          size: 12.5,
-          font: fontBold,
+          x: 138,
+          y: 272,
+          size: 11.5,
+          font: fontDisplayBold,
           color: cobalt,
           rotate: degrees(34),
           opacity: 0.075,
@@ -1909,23 +2061,23 @@ export async function generateElectronicTicketPdf(
       );
     }
 
-    // 2. Subtle Vertical Security Micro-Print along Right Margin
+    // Subtle Vertical Security Micro-Print along Right Margin
     p.drawText(
-      sanitizePdfText(
-        `MERIDIAN INTERNATIONAL TRAVEL   *   REF ${booking.bookingReference}   *   TICKET ${booking.ticketNumber}   *   PAGE ${idx + 1}/${totalPages}`
+      clean(
+        `MERIDIAN INTERNATIONAL TRAVEL   •   REF ${booking.bookingReference}   •   TICKET ${booking.ticketNumber}   •   PAGE ${idx + 1}/${totalPages}`
       ),
       {
         x: pageWidth - 14,
         y: 195,
-        size: 6,
-        font: fontMono,
+        size: 5.8,
+        font: fontMonoSemiBold,
         color: navyMid,
         rotate: degrees(90),
         opacity: 0.28,
       }
     );
 
-    // 3. Uniform Dual-Tone Footer & Page Numbering
+    // Uniform Dual-Tone Footer & Page Numbering
     p.drawRectangle({
       x: margin,
       y: 46,
@@ -1941,33 +2093,34 @@ export async function generateElectronicTicketPdf(
       color: gold,
     });
     p.drawText(
-      sanitizePdfText(
-        `Verify online: ${verifyUrl}  |  24/7 Desk: +44 7908 160906 | meridianair@support.com`
+      clean(
+        `Verify online: ${verifyUrl}  •  24/7 Desk: +44 7908 160906  •  meridianair@support.com`
       ),
       {
         x: margin,
         y: 32,
-        size: 6.7,
-        font: fontBold,
+        size: 6.5,
+        font: fontSemiBold,
         color: navyMid,
       }
     );
     p.drawText(
-      "Sample project itinerary generated by Meridian Travel - not valid for actual airline boarding.",
+      "Sample project itinerary generated by Meridian Travel — not valid for actual airline boarding.",
       {
         x: margin,
         y: 20,
-        size: 6.7,
+        size: 6.5,
         font: fontRegular,
         color: slateMid,
       }
     );
     const pageTag = `Page ${idx + 1} of ${totalPages}`;
+    const pageTagW = fontSemiBold.widthOfTextAtSize(pageTag, 7.2);
     p.drawText(pageTag, {
-      x: pageWidth - margin - 46,
+      x: pageWidth - margin - pageTagW,
       y: 20,
       size: 7.2,
-      font: fontBold,
+      font: fontSemiBold,
       color: navyMid,
     });
   });
